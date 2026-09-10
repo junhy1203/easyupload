@@ -61,7 +61,12 @@ class CloudflareTunnel:
                 break
             match = url_pattern.search(line)
             if match:
-                self.url = match.group(1)
+                url_candidate = match.group(1)
+                # 시스템 통신용 URL은 무시하고 실제 터널 URL만 캡처
+                if "api.trycloudflare.com" in url_candidate or "update.trycloudflare.com" in url_candidate:
+                    continue
+                
+                self.url = url_candidate
                 
                 # Start a background thread to consume remaining output to prevent blocking
                 self.thread = threading.Thread(target=self._consume_output, daemon=True)
