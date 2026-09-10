@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>전자칠판 파일 업로드</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #121212;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        .container {
+            background-color: #1e1e1e;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+            text-align: center;
+            width: 100%;
+            max-width: 400px;
+        }
+        h1 {
+            font-size: 24px;
+            margin-bottom: 20px;
+        }
+        .upload-area {
+            border: 2px dashed #4caf50;
+            border-radius: 8px;
+            padding: 40px 20px;
+            margin-bottom: 20px;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+        .upload-area:hover, .upload-area.dragover {
+            background-color: #2e3b32;
+        }
+        .upload-icon {
+            font-size: 48px;
+            margin-bottom: 10px;
+        }
+        input[type="file"] {
+            display: none;
+        }
+        button {
+            background-color: #4caf50;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 6px;
+            font-size: 16px;
+            cursor: pointer;
+            width: 100%;
+            transition: background-color 0.3s;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #555;
+            cursor: not-allowed;
+        }
+        .progress-bar {
+            width: 100%;
+            background-color: #333;
+            border-radius: 4px;
+            margin-top: 15px;
+            overflow: hidden;
+            display: none;
+        }
+        .progress {
+            width: 0%;
+            height: 8px;
+            background-color: #4caf50;
+            transition: width 0.3s;
+        }
+        .status {
+            margin-top: 15px;
+            font-size: 14px;
+            min-height: 20px;
+        }
+        .success { color: #4caf50; }
+        .error { color: #f44336; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>파일 업로드</h1>
+        
+        <div class="upload-area" id="dropZone" onclick="document.getElementById('fileInput').click()">
+            <div class="upload-icon">📁</div>
+            <div>터치하여 파일 선택<br>또는 드래그 앤 드롭</div>
+        </div>
+        
+        <input type="file" id="fileInput">
+        
+        <button id="uploadBtn" disabled onclick="uploadFiles()">업로드</button>
+        
+        <div class="progress-bar" id="progressBarContainer">
+            <div class="progress" id="progressBar"></div>
+        </div>
+        
+        <div class="status" id="statusMsg"></div>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const uploadBtn = document.getElementById('uploadBtn');
+        const dropZone = document.getElementById('dropZone');
+        const statusMsg = document.getElementById('statusMsg');
+        const progressBarContainer = document.getElementById('progressBarContainer');
+        const progressBar = document.getElementById('progressBar');
+
+        let selectedFiles = [];
+        let isUploading = false;
+
+        fileInput.addEventListener('change', (e) => {
+            handleFiles(e.target.files);
+        });
+
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('dragover');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            handleFiles(e.dataTransfer.files);
+        });
+
+        function handleFiles(files) {
+            if (files.length > 0) {
+                selectedFiles = Array.from(files);
+                
+                // Add rename UI if 1 file is selected
+                let renameHtml = '';
+                if (selectedFiles.length === 1) {
+                    const originalName = selectedFiles[0].name;
+                    const lastDot = originalName.lastIndexOf('.');
+                    const nameWithoutExt = lastDot !== -1 ? originalName.substring(0, lastDot) : originalName;
+                    
+                    renameHtml = `
+                        <div style="margin: 15px 0; text-align: left;">
+                            <label style="font-size: 14px; color: #aaa;">저장할 파일 이름:</label>
+                            <input type="text" id="renameInput" value="${nameWithoutExt}" style="width: 100%; padding: 10px; margin-top: 5px; border-radius: 6px; border: 1px solid #555; background: #333; color: white; box-sizing: border-box;">
+                        </div>
+                    `;
+                }
+                
+                statusMsg.innerHTML = `${files.length}개 파일 선택됨${renameHtml}`;
+                statusMsg.className = 'status';
+                uploadBtn.disabled = false;
+            }
+        }
+
+        async function uploadFiles() {
+            if (isUploading || selectedFiles.length === 0) return;
+
+            const renameInput = document.getElementById('renameInput');
+            let customName = null;
+            if (renameInput) {
+                if (renameInput.value.trim() === '') {
+                    alert('저장할 파일 이름을 입력해주세요.');
+                    isUploading = false;
+                    uploadBtn.disabled = false;
+                    return;
+                }
+                customName = renameInput.value.trim();
+            }
+
+            isUploading = true;
+            uploadBtn.disabled = true;
+            progressBarContainer.style.display = 'block';
+            progressBar.style.width = '0%';
+            
+            statusMsg.textContent = '업로드 중...';
+            statusMsg.className = 'status';
+
+            const totalFiles = selectedFiles.length;
+            let successCount = 0;
+
+            for (let i = 0; i < totalFiles; i++) {
+                const formData = new FormData();
+                formData.append('file', selectedFiles[i]);
+                
+                if (customName && totalFiles === 1) {
+                    formData.append('custom_filename', customName);
+                }
+
+                try {
+                    const response = await fetch('/upload', {
+                        method: 'POST',
+                        body: formData
+                    });
+                    
+                    if (response.ok) {
+                        successCount++;
+                    } else {
+                        console.error('Upload failed for', selectedFiles[i].name);
+                    }
+                } catch (error) {
+                    console.error('Error:', error);
+                }
+
+                const progress = Math.round(((i + 1) / totalFiles) * 100);
+                progressBar.style.width = `${progress}%`;
+            }
+
+            if (successCount === totalFiles) {
+                statusMsg.textContent = '업로드 성공!';
+                statusMsg.className = 'status success';
+            } else {
+                statusMsg.textContent = `${successCount}/${totalFiles} 파일 업로드 완료 (일부 실패)`;
+                statusMsg.className = 'status error';
+            }
+
+            // Reset
+            setTimeout(() => {
+                selectedFiles = [];
+                fileInput.value = '';
+                isUploading = false;
+                uploadBtn.disabled = true;
+                progressBarContainer.style.display = 'none';
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
