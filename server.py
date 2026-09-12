@@ -36,9 +36,15 @@ def index():
     return resp
 
 import re
+import unicodedata
+
+# 보안: 최대 파일 업로드 용량을 5GB로 제한 (메모리 고갈 및 디스크 꽉 참 DoS 방지)
+app.config['MAX_CONTENT_LENGTH'] = 5 * 1024 * 1024 * 1024
 
 def sanitize_filename(filename: str) -> str:
-    filename = os.path.basename(filename)
+    # iOS/Mac 환경의 자소 분리(NFD)를 Windows 표준(NFC)으로 변환 (한글 깨짐 해결)
+    filename = unicodedata.normalize('NFC', filename)
+    filename = os.path.basename(filename) # 디렉터리 탐색(Path Traversal) 공격 방어
     filename = re.sub(r'[<>:"/\\|?*]', '_', filename)
     return filename
 
@@ -97,16 +103,13 @@ class ServerManager:
         self.server_thread.start()
 
     def _run_server(self):
-        # We run the flask app without reloader to prevent issues
-        app.run(host="0.0.0.0", port=self.port, debug=False, use_reloader=False)
+        # We run the flask app using Waitress (production WSGI server) instead of the dev server
+        # This provides better concurrency handling and mitigates basic HTTP attacks
+        import waitress
+        # threads=10 allows up to 10 concurrent file uploads
+        waitress.serve(app, host="0.0.0.0", port=self.port, threads=10, _quiet=True)
 
     def stop(self):
-        # Flask development server doesn't have a built-in clean shutdown from another thread.
-        # However, since it runs as a daemon thread, it will die when the main app exits.
-        # To truly stop and restart within the same process lifecycle easily without werkzeug's complex shutdown,
-        # we'd normally just let it run and reject requests, or use a WSGI server like Waitress.
-        # For simplicity in this script, we just clear the UPLOAD_FOLDER so it stops accepting files,
-        # but the port remains bound.
         global UPLOAD_FOLDER
         UPLOAD_FOLDER = None
 
