@@ -4,5 +4,7 @@ dist/
 __pycache__/
 *.pyc
 *.spec
+!eboard-receiver.spec
+!EBoardReceiver_Setup.spec
 *.log
 upload_release.py

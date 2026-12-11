@@ -1,9 +1,13 @@
 import json
 import os
+import tempfile
+import threading
 from pathlib import Path
+import logging
 
 CONFIG_DIR = Path(os.environ.get("APPDATA", "")) / "EBoardReceiver"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+_write_lock = threading.Lock()
 
 DEFAULT_CONFIG = {
     "upload_folder": None,
@@ -33,8 +37,17 @@ def load_config() -> dict:
 
 def save_config(config: dict):
     _ensure_dir()
-    try:
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=4, ensure_ascii=False)
-    except Exception as e:
-        print(f"Error saving config: {e}")
+    with _write_lock:
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=CONFIG_DIR, mode="w", encoding="utf-8", delete=False
+            ) as f:
+                temporary_path = Path(f.name)
+                json.dump(config, f, indent=4, ensure_ascii=False)
+            temporary_path.replace(CONFIG_FILE)
+        except OSError:
+            logging.exception("Could not save EBoard Receiver configuration")
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)

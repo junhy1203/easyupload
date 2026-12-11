@@ -99,7 +99,7 @@
             <div>터치하여 파일 선택<br>또는 드래그 앤 드롭</div>
         </div>
         
-        <input type="file" id="fileInput">
+        <input type="file" id="fileInput" multiple>
         
         <button id="uploadBtn" disabled onclick="uploadFiles()">업로드</button>
         
@@ -141,28 +141,53 @@
         });
 
         function handleFiles(files) {
-            if (files.length > 0) {
-                selectedFiles = Array.from(files);
-                
-                // Add rename UI if 1 file is selected
-                let renameHtml = '';
-                if (selectedFiles.length === 1) {
-                    const originalName = selectedFiles[0].name;
-                    const lastDot = originalName.lastIndexOf('.');
-                    const nameWithoutExt = lastDot !== -1 ? originalName.substring(0, lastDot) : originalName;
-                    
-                    renameHtml = `
-                        <div style="margin: 15px 0; text-align: left;">
-                            <label style="font-size: 14px; color: #aaa;">저장할 파일 이름:</label>
-                            <input type="text" id="renameInput" value="${nameWithoutExt}" style="width: 100%; padding: 10px; margin-top: 5px; border-radius: 6px; border: 1px solid #555; background: #333; color: white; box-sizing: border-box;">
-                        </div>
-                    `;
-                }
-                
-                statusMsg.innerHTML = `${files.length}개 파일 선택됨${renameHtml}`;
-                statusMsg.className = 'status';
-                uploadBtn.disabled = false;
+            if (isUploading || files.length === 0) return;
+            selectedFiles = Array.from(files);
+            statusMsg.textContent = `${files.length}개 파일 선택됨`;
+            statusMsg.className = 'status';
+            uploadBtn.disabled = false;
+            progressBarContainer.style.display = 'none';
+
+            if (selectedFiles.length === 1) {
+                const originalName = selectedFiles[0].name;
+                const lastDot = originalName.lastIndexOf('.');
+                const label = document.createElement('label');
+                label.textContent = '저장할 파일 이름';
+                label.style.cssText = 'display: block; margin: 15px 0; text-align: left; font-size: 14px; color: #aaa;';
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.id = 'renameInput';
+                input.value = lastDot > 0 ? originalName.slice(0, lastDot) : originalName;
+                input.style.cssText = 'width: 100%; padding: 10px; margin-top: 5px; border-radius: 6px; border: 1px solid #555; background: #333; color: white; box-sizing: border-box;';
+                label.append(input);
+                statusMsg.append(label);
             }
+        }
+
+        function sendFile(file, customName, onProgress) {
+            return new Promise((resolve, reject) => {
+                const request = new XMLHttpRequest();
+                request.open('POST', '/upload');
+                request.responseType = 'json';
+                request.setRequestHeader('Content-Type', 'application/octet-stream');
+                request.setRequestHeader('X-Upload-Filename', encodeURIComponent(file.name));
+                if (customName) {
+                    request.setRequestHeader('X-Upload-Custom-Name', encodeURIComponent(customName));
+                }
+                request.upload.onprogress = (event) => {
+                    if (event.lengthComputable && event.total) onProgress(event.loaded / event.total);
+                };
+                request.onload = () => {
+                    if (request.status === 200 && request.response?.success === true) {
+                        resolve();
+                    } else {
+                        const fallback = request.status === 413 ? '파일이 허용된 크기를 초과했습니다.' : `전송 실패 (HTTP ${request.status})`;
+                        reject(new Error(request.response?.error || fallback));
+                    }
+                };
+                request.onerror = request.onabort = () => reject(new Error('서버 연결이 끊겼습니다.'));
+                request.send(file);
+            });
         }
 
         async function uploadFiles() {
@@ -173,8 +198,6 @@
             if (renameInput) {
                 if (renameInput.value.trim() === '') {
                     alert('저장할 파일 이름을 입력해주세요.');
-                    isUploading = false;
-                    uploadBtn.disabled = false;
                     return;
                 }
                 customName = renameInput.value.trim();
@@ -182,58 +205,45 @@
 
             isUploading = true;
             uploadBtn.disabled = true;
+            fileInput.disabled = true;
             progressBarContainer.style.display = 'block';
             progressBar.style.width = '0%';
             
             statusMsg.textContent = '업로드 중...';
             statusMsg.className = 'status';
 
-            const totalFiles = selectedFiles.length;
-            let successCount = 0;
+            const batch = selectedFiles;
+            const totalFiles = batch.length;
+            const failures = [];
 
             for (let i = 0; i < totalFiles; i++) {
-                const formData = new FormData();
-                formData.append('file', selectedFiles[i]);
-                
-                if (customName && totalFiles === 1) {
-                    formData.append('custom_filename', customName);
-                }
-
+                statusMsg.textContent = `${i + 1}/${totalFiles} 파일 업로드 중`;
                 try {
-                    const response = await fetch('/upload', {
-                        method: 'POST',
-                        body: formData
+                    await sendFile(batch[i], customName, (fraction) => {
+                        const progress = Math.min(99, Math.floor((i + fraction) / totalFiles * 100));
+                        progressBar.style.width = `${progress}%`;
                     });
-                    
-                    if (response.ok) {
-                        successCount++;
-                    } else {
-                        console.error('Upload failed for', selectedFiles[i].name);
-                    }
                 } catch (error) {
-                    console.error('Error:', error);
+                    failures.push(`${batch[i].name} (${error.message})`);
                 }
 
                 const progress = Math.round(((i + 1) / totalFiles) * 100);
                 progressBar.style.width = `${progress}%`;
             }
 
-            if (successCount === totalFiles) {
-                statusMsg.textContent = '업로드 성공!';
+            if (failures.length === 0) {
+                statusMsg.textContent = `${totalFiles}개 파일 업로드 완료`;
                 statusMsg.className = 'status success';
             } else {
-                statusMsg.textContent = `${successCount}/${totalFiles} 파일 업로드 완료 (일부 실패)`;
+                const remaining = failures.length > 3 ? ` 외 ${failures.length - 3}개` : '';
+                statusMsg.textContent = `${totalFiles - failures.length}/${totalFiles}개 완료 · 실패: ${failures.slice(0, 3).join(', ')}${remaining}`;
                 statusMsg.className = 'status error';
             }
 
-            // Reset
-            setTimeout(() => {
-                selectedFiles = [];
-                fileInput.value = '';
-                isUploading = false;
-                uploadBtn.disabled = true;
-                progressBarContainer.style.display = 'none';
-            }, 3000);
+            selectedFiles = [];
+            fileInput.value = '';
+            fileInput.disabled = false;
+            isUploading = false;
         }
     </script>
 </body>

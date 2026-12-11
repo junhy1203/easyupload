@@ -7,6 +7,7 @@ import tkinter.ttk as ttk
 from tkinter import messagebox
 import threading
 import subprocess
+import tempfile
 import time
 
 APP_NAME = "EBoardReceiver"
@@ -14,6 +15,7 @@ INSTALL_DIR = r"C:\EBoardReceiver"
 EXE_NAME = "eboard-receiver.exe"
 
 def run_installer(progress_var, status_var, root):
+    staged_path = None
     try:
         # 1. Create directory
         status_var.set(f"{INSTALL_DIR} 폴더 생성 중...")
@@ -32,29 +34,36 @@ def run_installer(progress_var, status_var, root):
         src_exe = os.path.join(base_path, "assets", EXE_NAME)
         dest_exe = os.path.join(INSTALL_DIR, EXE_NAME)
         
-        # If already running, kill it
-        subprocess.run(["taskkill", "/F", "/IM", EXE_NAME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1)
-        
-        if os.path.exists(src_exe):
-            shutil.copy2(src_exe, dest_exe)
-        else:
+        if not os.path.isfile(src_exe):
             raise FileNotFoundError("설치할 원본 실행 파일을 찾을 수 없습니다.")
+        with tempfile.NamedTemporaryFile(dir=INSTALL_DIR, suffix=".exe", delete=False) as staged:
+            staged_path = staged.name
+        shutil.copy2(src_exe, staged_path)
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/IM", EXE_NAME],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        os.replace(staged_path, dest_exe)
+        staged_path = None
         progress_var.set(60)
         time.sleep(0.5)
         
         # 3. Add to startup
         status_var.set("시작프로그램 자동 실행 등록 중...")
-        # Since the installer runs as Admin, register to HKEY_LOCAL_MACHINE to run for all users on this PC
+        run_key = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        command = subprocess.list2cmdline([dest_exe])
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, run_key, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, command)
+        # Remove registrations made by older installers when upgrading the same path.
         try:
-            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
-            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, dest_exe)
-            winreg.CloseKey(key)
-        except Exception as e:
-            print(f"HKLM 등록 실패, HKCU로 시도합니다: {e}")
-            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
-            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, dest_exe)
-            winreg.CloseKey(key)
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, run_key, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+                previous, _ = winreg.QueryValueEx(key, APP_NAME)
+                if os.path.normcase(previous.strip('"')) == os.path.normcase(dest_exe):
+                    winreg.DeleteValue(key, APP_NAME)
+        except FileNotFoundError:
+            pass
         progress_var.set(80)
         time.sleep(0.5)
         
@@ -70,6 +79,12 @@ def run_installer(progress_var, status_var, root):
     except Exception as e:
         messagebox.showerror("설치 오류", f"설치 중 오류가 발생했습니다:\n{e}")
         root.after(0, root.destroy)
+    finally:
+        if staged_path is not None:
+            try:
+                os.unlink(staged_path)
+            except OSError:
+                pass
 
 def main():
     root = tk.Tk()

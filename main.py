@@ -2,6 +2,7 @@ import sys
 import os
 import ctypes
 import msvcrt
+from pathlib import Path
 
 def main():
     if len(sys.argv) > 1:
@@ -14,15 +15,17 @@ def main():
             folder = filedialog.askdirectory(title="저장할 폴더를 선택하세요")
             root.destroy()
             if folder:
-                print(folder)
+                if len(sys.argv) > 2:
+                    Path(sys.argv[2]).write_text(folder, encoding="utf-8")
+                elif sys.stdout is not None:
+                    sys.stdout.reconfigure(encoding="utf-8")
+                    print(folder)
             sys.exit(0)
             
         elif sys.argv[1] == '--qr-window':
             if len(sys.argv) > 2:
-                url = sys.argv[2]
-                from qr_window import QRWindow
-                window = QRWindow()
-                window._create_window(url)
+                from qr_window import show_qr
+                show_qr(sys.argv[2])
             sys.exit(0)
 
     from tray import TrayApp

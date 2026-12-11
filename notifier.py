@@ -1,11 +1,28 @@
 from winotify import Notification, audio
-import os
+import threading
+import time
+
+
+_notification_lock = threading.Lock()
+_last_file_notification = -float("inf")
+
+
+def _toast_text(text):
+    # winotify embeds the message in CDATA inside a PowerShell expandable string.
+    text = " ".join(text.splitlines())
+    return text.replace("`", "``").replace("$", "`$").replace("]]>", "]]]]><![CDATA[>")
 
 def notify_file_received(filename: str, folder_name: str):
+    global _last_file_notification
+    with _notification_lock:
+        now = time.monotonic()
+        if now - _last_file_notification < 2:
+            return
+        _last_file_notification = now
     try:
         toast = Notification(app_id="전자칠판 QR 파일 수신기",
                              title="📥 파일 수신 완료",
-                             msg=f"{filename} → {folder_name}",
+                             msg=_toast_text(f"{filename} → {folder_name}"),
                              duration="short")
         toast.set_audio(audio.Default, loop=False)
         toast.show()
@@ -16,7 +33,7 @@ def notify_error(msg: str):
     try:
         toast = Notification(app_id="전자칠판 QR 파일 수신기",
                              title="⚠️ 오류 발생",
-                             msg=msg,
+                             msg=_toast_text(msg),
                              duration="long")
         toast.set_audio(audio.Mail, loop=False)
         toast.show()
